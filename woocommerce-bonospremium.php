@@ -3142,27 +3142,49 @@ function bp_yelmo_cine_stock_script() {
             }
         });
 
-        // 25/08 (Félix): actualiza el precio principal de la ficha (#bp-single-price)
-        // al seleccionar otra variación.
+        // 25/08 (Félix) / 16/10: actualiza el precio principal de la ficha
+        // (#bp-single-price) al seleccionar otra variación.
+        // Usa `variation.price_html`, el HTML nativo de WooCommerce, para que el
+        // resultado sea idéntico al que pinta el tema de forma inmediata: antes se
+        // formateaba con toFixed(2) → «38,00€» y el tema lo corregía después a
+        // «38€», y ese doble pintado se veía como un parpadeo.
         function bp_formatear_precio(n) {
-            var num = parseFloat(n).toFixed(2).replace('.', ',');
-            return num + '<span class="woocommerce-Price-currencySymbol" translate="no">&euro;</span>';
+            // Respaldo (tiendas sin el pintado inmediato del tema). Imita a wc_price:
+            // sin decimales cuando son ceros (38€ en vez de 38,00€).
+            var num = parseFloat(n);
+            var texto = (Math.round(num * 100) % 100 === 0) ? String(num) : num.toFixed(2).replace('.', ',');
+            return texto + '<span class="woocommerce-Price-currencySymbol" translate="no">&euro;</span>';
         }
-        function bp_aplicar_precio_variacion($el, precio, regular) {
-            if (!$el.length) return;
-            if (precio === undefined || precio === null) return;
+        function bp_html_precio_desde_price_html(priceHtml) {
+            if (!priceHtml) return '';
+            var $w = $('<div>').html(priceHtml);
+            var $del = $w.find('del .woocommerce-Price-amount').first();
+            var $ins = $w.find('ins .woocommerce-Price-amount').first();
+            if (!$ins.length) $ins = $w.find('.woocommerce-Price-amount').not($del).first();
+            if (!$ins.length) return '';
             var html = '';
-            if (regular && parseFloat(regular) > parseFloat(precio)) {
-                html += '<span class="bp-price-original"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(regular) + '</bdi></span></span>';
+            if ($del.length) html += '<span class="bp-price-original">' + $del.prop('outerHTML') + '</span> ';
+            html += '<span class="bp-price-sale">' + $ins.prop('outerHTML') + '</span>';
+            return html;
+        }
+        function bp_aplicar_precio_variacion($el, precio, regular, priceHtml) {
+            if (!$el.length) return;
+            var html = bp_html_precio_desde_price_html(priceHtml);
+            if (!html) {
+                if (precio === undefined || precio === null) return;
+                if (regular && parseFloat(regular) > parseFloat(precio)) {
+                    html += '<span class="bp-price-original"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(regular) + '</bdi></span></span> ';
+                }
+                html += '<span class="bp-price-sale"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(precio) + '</bdi></span></span>';
             }
-            html += '<span class="bp-price-sale"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(precio) + '</bdi></span></span>';
-            $el.html(html);
+            if ($el.html() !== html) $el.html(html); // ya pintado por el tema: no reescribir
         }
         $(document).on('show_variation', function(event, variation) {
             if (!variation || !variation.variation_id) return;
-            var precio = variation.display_price;
-            var regular = variation.display_regular_price;
-            bp_aplicar_precio_variacion($('#bp-single-price'), precio, regular);
+            // El tema pinta el precio en el mismo tick del change (sin el retardo de
+            // 300 ms de WooCommerce); si está disponible, esta escritura sobra.
+            if (typeof window.bpPintarPrecioVariacion === 'function' && window.bpPintarPrecioVariacion(variation)) return;
+            bp_aplicar_precio_variacion($('#bp-single-price'), variation.display_price, variation.display_regular_price, variation.price_html);
         });
     });
     </script>
@@ -5067,8 +5089,9 @@ function bp_abogados_form_checkout( $checkout ) {
                     }
                 } else if (p.tipo_campo === 'archivo') {
                     var limiteTxt = '';
-                    if (p.max_mb || p.max_paginas) {
-                        limiteTxt = ' (máx ' + (p.max_mb ? p.max_mb + ' MB' : '') + (p.max_mb && p.max_paginas ? ' y ' : '') + (p.max_paginas ? p.max_paginas + ' páginas' : '') + ')';
+                    // Solo páginas: el peso ya no limita (19/10/2026)
+                    if (p.max_paginas) {
+                        limiteTxt = ' (máx ' + p.max_paginas + ' páginas)';
                     }
                     html += '<input type="file" data-etiqueta="' + p.etiqueta + '" data-max-mb="' + (p.max_mb || '') + '" data-max-paginas="' + (p.max_paginas || '') + '" data-tipo="' + bloque.tipo + '" class="bp-abg-archivo" onchange="bpAbgSubirArchivo(this)" style="width:100%;font-size:13px;">';
                     html += '<div class="bp-abg-archivo-info" style="font-size:12px;color:#6b7280;margin-top:2px;">Archivos permitidos: pdf, doc, docx, jpg, png' + limiteTxt + '</div>';
@@ -5121,12 +5144,12 @@ function bp_abogados_form_checkout( $checkout ) {
             if (err) err.style.display = 'none';
 
             var archivo = input.files[0];
-            // Validación rápida en cliente del peso máximo configurado
-            var maxMb = parseFloat(input.getAttribute('data-max-mb') || '');
-            if (maxMb > 0 && archivo.size > maxMb * 1024 * 1024) {
-                if (err) { err.textContent = 'El archivo supera el peso máximo permitido para este bono (' + maxMb + ' MB)'; err.style.display = 'block'; }
-                input.value = '';
-                return;
+            // SIN límite de peso (19/10/2026): solo se avisa si no cabrá en Gmail.
+            var GMAIL_MB = 25;
+            if (archivo.size > GMAIL_MB * 1024 * 1024 && err) {
+                err.style.color = '#b45309';
+                err.textContent = 'Aviso: este documento pesa ' + (archivo.size / 1048576).toFixed(1).replace('.', ',') + ' MB y Gmail solo admite ' + GMAIL_MB + ' MB por correo; no se podrá enviar adjunto al despacho.';
+                err.style.display = 'block';
             }
             var fd = new FormData();
             fd.append('archivo', archivo);
@@ -5136,7 +5159,11 @@ function bp_abogados_form_checkout( $checkout ) {
             .then(function(r) { return r.json(); })
             .then(function(d) {
                 if (ok) ok.style.display = d.success ? 'block' : 'none';
-                if (err && !d.success) { err.textContent = d.error || 'Error al subir el archivo'; err.style.display = 'block'; }
+                if (err && d.success && d.aviso) {
+                    err.style.color = '#b45309'; err.textContent = d.aviso; err.style.display = 'block';
+                } else if (err && !d.success) {
+                    err.style.color = ''; err.textContent = d.error || 'Error al subir el archivo'; err.style.display = 'block';
+                }
                 if (d.success) {
                     input.setAttribute('data-archivo-url', d.url || '');
                     input.setAttribute('data-archivo-path', d.path || '');
@@ -5291,7 +5318,12 @@ if ( ! function_exists( 'bp_abogados_enviar_email_desde_datos' ) ) {
         $body .= '</table>';
 
         // Enviar con SMTP Gmail configurado en el CRM (si existe); fallback a wp_mail
-        bp_abogados_enviar_email_smtp( $to, $subject, $body, $headers, $adjuntos );
+        $bp_enviado = bp_abogados_enviar_email_smtp( $to, $subject, $body, $headers, $adjuntos );
+        if ( ! $bp_enviado ) {
+            $bp_total_mb = 0;
+            foreach ( $adjuntos as $adj ) { $bp_total_mb += (float) @filesize( $adj['path'] ) / 1048576; }
+            error_log( 'BP abogados: fallo el envio del email (pedido #' . $order_id . ', ' . count( $adjuntos ) . ' adjuntos, ' . round( $bp_total_mb, 1 ) . ' MB; Gmail admite ~25 MB)' );
+        }
         // 🗑️ Borrar los temporales del servidor (los adjuntos van solo en el email)
         foreach ( $adjuntos as $adj ) {
             @unlink( $adj['path'] );
@@ -5402,7 +5434,12 @@ if ( ! function_exists( 'bp_abogados_enviar_email' ) ) {
         $body .= '</table>';
 
         // Enviar con SMTP Gmail configurado en el CRM (si existe); fallback a wp_mail
-        bp_abogados_enviar_email_smtp( $to, $subject, $body, $headers, $adjuntos );
+        $bp_enviado = bp_abogados_enviar_email_smtp( $to, $subject, $body, $headers, $adjuntos );
+        if ( ! $bp_enviado ) {
+            $bp_total_mb = 0;
+            foreach ( $adjuntos as $adj ) { $bp_total_mb += (float) @filesize( $adj['path'] ) / 1048576; }
+            error_log( 'BP abogados: fallo el envio del email (pedido #' . $order_id . ', ' . count( $adjuntos ) . ' adjuntos, ' . round( $bp_total_mb, 1 ) . ' MB; Gmail admite ~25 MB)' );
+        }
         // Borrar temporales adjuntados (no quedan en el servidor)
         foreach ( $adjuntos as $adj ) {
             @unlink( $adj['path'] );
@@ -5495,15 +5532,18 @@ add_action( 'rest_api_init', function () {
             $max_mb    = $limites['max_mb'] > 0 ? $limites['max_mb'] : 0;
             $max_pag   = $limites['max_paginas'] > 0 ? $limites['max_paginas'] : 0;
 
-            // Control de peso: el que supere lo configurado se rechaza ANTES de guardar
-            if ( $max_mb > 0 && $archivo['size'] > $max_mb * 1024 * 1024 ) {
-                return new WP_REST_Response( array(
-                    'success' => false,
-                    'error'   => sprintf( 'El archivo supera el peso máximo permitido para este bono (%s MB)', rtrim( rtrim( number_format( $max_mb, 2 ), '0' ), '.' ) ),
-                ), 400 );
-            }
-            if ( $archivo['size'] > 5 * 1024 * 1024 && $max_mb <= 0 ) {
-                return new WP_REST_Response( array( 'success' => false, 'error' => 'El archivo supera 5 MB' ), 400 );
+            // PESO: sin límite (Félix 19/10/2026). Los documentos escaneados superaban
+            // los 1-5 MB configurados en el CRM y se rechazaban sin motivo útil. El único
+            // límite real es el de Gmail, que es por donde sale el email con los adjuntos:
+            // si el archivo no cabe, se AVISA (no se bloquea) y se sigue aceptando.
+            $bp_gmail_max_mb = 25;
+            $aviso_peso      = '';
+            if ( $archivo['size'] > $bp_gmail_max_mb * 1024 * 1024 ) {
+                $aviso_peso = sprintf(
+                    'Aviso: este documento pesa %s MB y Gmail solo admite %d MB por correo, así que no se podrá enviar adjunto al despacho.',
+                    number_format( $archivo['size'] / 1048576, 1, ',', '.' ),
+                    $bp_gmail_max_mb
+                );
             }
             // Control de páginas (solo PDF): rechazar si supera lo configurado
             if ( $ext === 'pdf' && $max_pag > 0 ) {
@@ -5535,6 +5575,7 @@ add_action( 'rest_api_init', function () {
                 'url'     => content_url( 'uploads/bonospremium/formularios_tmp/' . $nombre ),
                 'path'    => $dir . '/' . $nombre,
                 'name'    => $archivo['name'],
+                'aviso'   => $aviso_peso,
             ), 200 );
         },
     ) );

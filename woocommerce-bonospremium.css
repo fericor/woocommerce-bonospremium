@@ -1,6 +1,6 @@
 /* SOCIAL SHARE */
 .buttonSocial {
-    background-color: var(--bp-primary, #039CDC); /* Green */
+    background-color: #fee404; /* Green */
     border: none;
     color: white !important;
     padding: 15px 32px;
@@ -21,7 +21,22 @@
     transition: all 0.2s;
 }
 
-.woocommerce a.remove1 {font-size: 1.5em;}
+.woocommerce a.remove1 {
+    display: block;
+    font-size: 1.5em;
+    height: 1em;
+    width: 1em;
+    text-align: center;
+    line-height: 1;
+    border-radius: 100%;
+    text-decoration: none;
+    font-weight: 700;
+    border: 0;
+}
+
+.woocommerce a.remove1 i:hover {
+    color: #333333 !important;
+}
 
 .woocommerce .quantity .qty {
     width: 3.631em !important;
@@ -94,7 +109,7 @@
 }
 
 span.woocommerce-terms-and-conditions-checkbox-text {
-    font-size: 13px !important;
+    font-size: 7px !important;
     color: #51555b !important;
 }
 
@@ -182,7 +197,7 @@ button#place_order {
 }*/
 .variations select:focus {
     outline: none !important; /* Quitar el borde predeterminado */
-    border: 2px solid var(--bp-primary, #039CDC) !important; /* Borde azul al enfocar */
+    border: 2px solid #fee404 !important; /* Borde azul al enfocar */
     box-shadow: 0 0 5px rgba(0, 124, 186, 0.5) !important; /* Sombra azul */
 }
 .variations select option {
@@ -192,13 +207,14 @@ button#place_order {
 }
 .woocommerce-variation.single_variation {
     text-align: center;
+    margin-bottom: 10px !important;
 }
 ins {text-decoration: none !important; margin-left: 5px !important;}
 /* BUSCARDO DE LA WEB */
 #elementor-search-form-6a76145{font-size: 20px;}
 
 /* ADMIN */
-.wp-core-ui .button, .wp-core-ui .button-secondary {background: var(--bp-primary, #039CDC) !important; color: #ffffff !important;}
+.wp-core-ui .button, .wp-core-ui .button-secondary {background: #fee404 !important; color: #ffffff !important;}
 
 .woocommerce:where(body:not(.woocommerce-uses-block-theme)) div.product p.price, .woocommerce:where(body:not(.woocommerce-uses-block-theme)) div.product span.price {
     color: #958e09 !important;
@@ -221,6 +237,7 @@ del>span.woocommerce-Price-amount.amount {
 }
 
 ins>span.woocommerce-Price-amount.amount {
+    color: #333333;
     font-family: arial;
     font-weight: 500;
     font-size: 25px !important;
@@ -231,7 +248,9 @@ p.stock.out-of-stock {
     font-size: 1.5em !important;
 }
 
-.simple-modal-box__close { background-color: var(--bp-primary, #039CDC) !important; }
+.qty-minus, .qty-plus { background: #fee404 !important; }
+.simple-modal-box__close { background-color: #fef404 !important; }
+ins>span.woocommerce-Price-amount.amount { color: #333333 !important; }
 .single_add_to_cart_button {
     padding-top: 18px !important;
     padding-bottom: 18px !important;
