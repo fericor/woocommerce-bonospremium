@@ -20,17 +20,13 @@ function bono_display_credit_option() {
     $user_id = get_current_user_id();
     global $wpdb;
     
-    // Obtener saldo
-    $result = $wpdb->get_row($wpdb->prepare(
-        "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-        $user_id
-    ));
+    // Obtener saldo (MODELO BLOQUES: SUM de bloques)
+    $saldo = bp_get_user_credit_balance($user_id);
     
-    if (!$result) {
+    if ($saldo <= 0) {
         return;
     }
     
-    $saldo = floatval($result->saldo);
     $cart_total = WC()->cart->total;
     
     if ($saldo <= 0) {
@@ -270,14 +266,12 @@ function bono_apply_credit_discount_simple() {
         $user_id = get_current_user_id();
         global $wpdb;
         
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
+        $result = null;
         
-        if ($result) {
-            $saldo = floatval($result->saldo);
-            
+        // MODELO BLOQUES: saldo total = SUM de bloques
+        $saldo = bp_get_user_credit_balance($user_id);
+        
+        if ($saldo > 0) {
             if ($credit_amount > $saldo) {
                 $credit_amount = $saldo; // Limitar al saldo disponible
             }
@@ -320,18 +314,13 @@ function bono_validate_credit_checkout() {
         
         global $wpdb;
         
-        // Verificar saldo
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
+        // Verificar saldo (MODELO BLOQUES: SUM de bloques)
+        $saldo = bp_get_user_credit_balance($user_id);
         
-        if (!$result) {
+        if ($saldo <= 0) {
             wc_add_notice(__('No tienes crédito BonosPremium disponible.', 'bonospremium'), 'error');
             return;
         }
-        
-        $saldo = floatval($result->saldo);
         
         if ($credit_amount > $saldo) {
             wc_add_notice(

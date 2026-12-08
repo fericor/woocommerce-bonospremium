@@ -18,7 +18,7 @@ if ( ! defined( 'BP_AUTH_TOKEN' ) ) { define( 'BP_AUTH_TOKEN', '___BP_AUTH_TOKEN
 
 /////////////////////////////////////////////////////////
 // Quitar los desimales cuando sea necesario
-add_filter( 'woocommerce_price_trim_zeros', '__return_true' );
+add_filter( 'woocommerce_price_trim_zeros', '__return_false' ); // precios siempre con 2 decimales (23/11) Félix
 
 /*******************************************/
 // Activar modo mantenimiento
@@ -414,6 +414,8 @@ require_once plugin_dir_path(__FILE__) . 'includes/shortcodes/wallet-shortcodes.
 require_once plugin_dir_path(__FILE__) . 'includes/admin/settings-page.php';
 require_once plugin_dir_path(__FILE__) . 'includes/admin/admin-widget.php';
 require_once plugin_dir_path(__FILE__) . 'includes/shortcodes/control-shortcodes.php';
+require_once plugin_dir_path(__FILE__) . 'includes/tarjetas-regalo.php';
+require_once plugin_dir_path(__FILE__) . 'includes/contador-ventas.php';
 
 // Añadir CSS para admin
 add_action('admin_enqueue_scripts', 'bono_credit_admin_styles');
@@ -466,6 +468,7 @@ function remove_select_options_button( $html, $product ) {
 function buscar_solo_en_productos($query) {
     if (!is_admin() && $query->is_search() && $query->is_main_query()) {
         $query->set('post_type', 'product'); // Solo buscar en productos
+        $query->set('posts_per_page', 30);   // Limite de resultados del buscador
     }
 }
 add_action('pre_get_posts', 'buscar_solo_en_productos');
@@ -575,7 +578,7 @@ function bonospremium_ajax_function() {
 	$URL_QR     = ABSPATH . 'qrProductos';
     $IDPRODUCTO = $_POST['idProducto'];
 
-    include $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
+    include_once $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
 
     $tempDir             = $RUTA_QR . '/qrProductos';
     $fileName            = 'qr_'.$IDPRODUCTO.'.png';
@@ -658,6 +661,49 @@ function registrar_estado_creditado_wc() {
     ) );
 }
 
+
+// ===== ESTADO DE PEDIDO "Caducado" (wc-lapsed) =====
+// Vivia en hello-elementor-child/functions.php; al pasar el tema activo a "bonospremium"
+// se perdio y el panel de canje fallaba con "Hay mucha peticiones..." (REST 400 rest_invalid_param).
+add_filter( 'wc_order_statuses', 'agregar_estado_lapsed_wc' );
+function agregar_estado_lapsed_wc( $estados ) {
+    $estados['wc-lapsed'] = 'Caducado';
+    return $estados;
+}
+
+add_action( 'init', 'registrar_estado_lapsed_wc' );
+function registrar_estado_lapsed_wc() {
+    register_post_status( 'wc-lapsed', array(
+        'label'                     => 'Caducado',
+        'public'                    => true,
+        'exclude_from_search'       => false,
+        'show_in_admin_all_list'    => true,
+        'show_in_admin_status_list' => true,
+        'label_count'               => _n_noop( 'Caducado (%s)', 'Caducados (%s)' ),
+    ) );
+}
+
+// Accion masiva "Cambiar estado a Caducado" (HPOS y listado clasico)
+add_filter( 'bulk_actions-woocommerce_page_wc-orders', 'bp_bulk_accion_caducado' );
+add_filter( 'bulk_actions-edit-shop_order', 'bp_bulk_accion_caducado' );
+function bp_bulk_accion_caducado( $acciones ) {
+    $acciones['bp_mark_lapsed'] = 'Cambiar estado a Caducado';
+    return $acciones;
+}
+add_filter( 'handle_bulk_actions-woocommerce_page_wc-orders', 'bp_handle_bulk_caducado', 10, 3 );
+add_filter( 'handle_bulk_actions-edit-shop_order', 'bp_handle_bulk_caducado', 10, 3 );
+function bp_handle_bulk_caducado( $redirect, $accion, $ids ) {
+    if ( 'bp_mark_lapsed' !== $accion ) {
+        return $redirect;
+    }
+    foreach ( (array) $ids as $id ) {
+        $order = wc_get_order( $id );
+        if ( $order ) {
+            $order->update_status( 'lapsed', 'Cambio masivo a Caducado' );
+        }
+    }
+    return $redirect;
+}
 
 // CAMBIAMOS EL NOMBRE DE LOS ESTADOS DE WC A UNOS PERSONALIZADOS
 add_filter( 'wc_order_statuses', 'custom_woocommerce_order_statuses' );
@@ -820,7 +866,15 @@ function bonospremium_payment_complete( $order_id ) {
 		$RUTA_IMGS  = ABSPATH . '/qrProductos';
         $ARRAY_NAME_FILE = [];
 
-        include $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
+        // Tarjetas regalo: el numero de tarjeta ocupa el lugar del codigo del bono
+        $BP_CODIGOS_TARJETA = array();
+        if ( function_exists('bp_generar_tarjetas_pedido') ) {
+            foreach ( bp_generar_tarjetas_pedido( $order_id ) as $BP_T ) {
+                $BP_CODIGOS_TARJETA[ (int) $BP_T['product_id'] ][] = $BP_T['codigo'];
+            }
+        }
+
+        include_once $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
 
         foreach( $order_items as $item_id => $item ){
 
@@ -830,6 +884,7 @@ function bonospremium_payment_complete( $order_id ) {
             
             $product_name         = $item->get_name();
             $product_id           = $item->get_product_id();
+
             $precio               = $product->get_price();
             $precioRegular        = $product->get_regular_price();
             $precioOferta         = $product->get_sale_price();
@@ -853,7 +908,11 @@ function bonospremium_payment_complete( $order_id ) {
 
             for($i=1; $i<=$item_data['quantity']; $i++){
 
-                $QR_CODE = substr(md5(uniqid(mt_rand(), true)) , 0, 12);
+                if ( ! empty( $BP_CODIGOS_TARJETA[ $product_id ] ) ) {
+                    $QR_CODE = array_shift( $BP_CODIGOS_TARJETA[ $product_id ] );
+                } else {
+                    $QR_CODE = substr(md5(uniqid(mt_rand(), true)) , 0, 12);
+                }
                 $result = $wpdb->query(
                     $wpdb->prepare("INSERT INTO ". $wpdb->prefix ."wc_pedidos_item (orderId, productId, empresaId, comercialId, productName, productDetail, userId, cantidad, precio, precioRegular, precioOferta, qrCode, qrCodePedido, fechaCreacion, fechaModificacion, estado) VALUES ( %d, %d, %d, %d, %s, %s, %d, %d, %d, %d, %s, %s, %s, %s, %s, %s)", $order_id, $product_id, $empresaId, $comercialId, $product_name, $product_full_description, $user_id, $cantidad, $precio, $precioRegular, $precioOferta, $QR_CODE, $QR_CODE_PEDIDO, $FECHA_CREACION, $FECHA_MODIFICACION, $ESTADO)
                 );
@@ -913,7 +972,7 @@ function insertar_pedido_db( $order_id ) {
 		$RUTA_IMGS  = ABSPATH . '/qrProductos';
         $ARRAY_NAME_FILE = [];
 
-        include $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
+        include_once $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
 
         foreach( $order_items as $item_id => $item ){
 
@@ -966,6 +1025,167 @@ function insertar_pedido_db( $order_id ) {
             }
         }
     }
+}
+
+/* =====================================================================
+ * AUDITORÍA DE CAMBIOS DE ESTADO — quién lo cambió y cuándo
+ * Tabla propia + nota interna en el pedido.
+ * ===================================================================== */
+function bp_audit_tabla() {
+    global $wpdb;
+    return $wpdb->prefix . 'bp_status_log';
+}
+
+function bp_audit_instalar() {
+    global $wpdb;
+    if ( get_option( 'bp_audit_version' ) === '1' ) {
+        return;
+    }
+    require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+    $t  = bp_audit_tabla();
+    $cs = $wpdb->get_charset_collate();
+    dbDelta( "CREATE TABLE {$t} (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        order_id BIGINT UNSIGNED NOT NULL,
+        estado_anterior VARCHAR(40) NOT NULL DEFAULT '',
+        estado_nuevo VARCHAR(40) NOT NULL DEFAULT '',
+        actor VARCHAR(191) NOT NULL DEFAULT '',
+        actor_email VARCHAR(191) NOT NULL DEFAULT '',
+        actor_wp_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        origen VARCHAR(30) NOT NULL DEFAULT '',
+        ip VARCHAR(45) NOT NULL DEFAULT '',
+        creado DATETIME NOT NULL,
+        PRIMARY KEY  (id),
+        KEY order_id (order_id),
+        KEY creado (creado)
+    ) {$cs};" );
+    update_option( 'bp_audit_version', '1' );
+}
+add_action( 'init', 'bp_audit_instalar', 5 );
+
+function bp_audit_quien() {
+    if ( is_user_logged_in() ) {
+        $u = wp_get_current_user();
+        return array( $u->display_name, $u->user_email, (int) $u->ID, 'wp-admin' );
+    }
+    if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) {
+        return array( 'Tarea Automática', '', 0, 'cron' );
+    }
+    if ( defined( 'WP_CLI' ) && WP_CLI ) {
+        return array( 'Sistema (WP-CLI)', '', 0, 'cli' );
+    }
+    if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+        $ck = isset( $_SERVER['PHP_AUTH_USER'] ) ? (string) $_SERVER['PHP_AUTH_USER'] : '';
+        return array( $ck ? 'API REST ' . substr( $ck, 0, 12 ) . '…' : 'API REST', '', 0, 'api' );
+    }
+    return array( 'Sistema', '', 0, 'sistema' );
+}
+
+function bp_audit_estado( $estado ) {
+    $nombre = wc_get_order_status_name( 'wc-' . $estado );
+    return $nombre ? $nombre : $estado;
+}
+
+function bp_audit_registrar( $order_id, $viejo, $nuevo, $order = null ) {
+    global $wpdb;
+    list( $actor, $email, $uid, $origen ) = bp_audit_quien();
+    $ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( $_SERVER['REMOTE_ADDR'] ) : '';
+
+    $wpdb->insert( bp_audit_tabla(), array(
+        'order_id'        => (int) $order_id,
+        'estado_anterior' => mb_substr( (string) $viejo, 0, 40 ),
+        'estado_nuevo'    => mb_substr( (string) $nuevo, 0, 40 ),
+        'actor'           => mb_substr( (string) $actor, 0, 190 ),
+        'actor_email'     => mb_substr( (string) $email, 0, 190 ),
+        'actor_wp_id'     => (int) $uid,
+        'origen'          => (string) $origen,
+        'ip'              => mb_substr( $ip, 0, 45 ),
+        'creado'          => current_time( 'mysql' ),
+    ) );
+
+    if ( ! $order instanceof WC_Order ) {
+        $order = wc_get_order( $order_id );
+    }
+    if ( ! $order ) {
+        return;
+    }
+
+    // Al panel /admin/ y al CRM les llega el actor real en meta_data (_bp_actor).
+    $actor_panel = $order->get_meta( '_bp_actor' );
+    if ( $actor_panel ) {
+        $wpdb->update(
+            bp_audit_tabla(),
+            array( 'actor' => mb_substr( (string) $actor_panel, 0, 190 ), 'origen' => 'panel' ),
+            array( 'id' => (int) $wpdb->insert_id )
+        );
+        $actor = $actor_panel;
+        $origen = 'panel';
+        $order->delete_meta_data( '_bp_actor' );
+    }
+    // Meta para saber de un vistazo el último cambio
+    $order->update_meta_data( '_bp_ultimo_cambio', current_time( 'mysql' ) . ' · ' . $actor . ' (' . $origen . ')' );
+    $order->save_meta_data();
+
+    $order->add_order_note( sprintf(
+        '[Auditoría] %s (%s) · %s → %s', $actor, $origen, bp_audit_estado( $viejo ), bp_audit_estado( $nuevo )
+    ) );
+}
+add_action( 'woocommerce_order_status_changed', 'bp_audit_registrar', 20, 4 );
+
+/* AUDITORÍA: endpoint para que el CRM consulte el historial (tiendas sin acceso directo a BD, p. ej. Madrid) */
+if ( ! function_exists( 'bp_audit_rest_log' ) ) {
+    function bp_audit_rest_log( $request ) {
+        global $wpdb;
+        $t   = bp_audit_tabla();
+        $pre = $wpdb->prefix;
+        $espejo = $pre . 'wc_pedidos_item';
+
+        $where  = array();
+        $params = array();
+
+        $order = (int) $request->get_param( 'order_id' );
+        if ( $order > 0 ) { $where[] = 'l.order_id = %d'; $params[] = $order; }
+
+        $actor = trim( (string) $request->get_param( 'actor' ) );
+        if ( $actor !== '' ) {
+            $like = '%' . $wpdb->esc_like( $actor ) . '%';
+            $where[] = '(l.actor LIKE %s OR l.actor_email LIKE %s)';
+            $params[] = $like; $params[] = $like;
+        }
+
+        $desde = trim( (string) $request->get_param( 'desde' ) );
+        if ( $desde !== '' ) { $where[] = 'DATE(l.creado) >= %s'; $params[] = $desde; }
+
+        $hasta = trim( (string) $request->get_param( 'hasta' ) );
+        if ( $hasta !== '' ) { $where[] = 'DATE(l.creado) <= %s'; $params[] = $hasta; }
+
+        $per  = min( 200, max( 1, (int) ( $request->get_param( 'per_page' ) ?: 100 ) ) );
+        $page = max( 1, (int) ( $request->get_param( 'page' ) ?: 1 ) );
+
+        $cols = "l.id, l.order_id, l.estado_anterior, l.estado_nuevo, l.actor, l.actor_email, l.origen, l.creado,
+                 (SELECT p.productName FROM {$espejo} p WHERE p.orderId = l.order_id LIMIT 1) AS producto,
+                 (SELECT p.qrCode FROM {$espejo} p WHERE p.orderId = l.order_id LIMIT 1) AS qr";
+
+        $w   = $where ? ( ' WHERE ' . implode( ' AND ', $where ) ) : '';
+        $sql = "SELECT {$cols} FROM {$t} l{$w} ORDER BY l.id DESC LIMIT %d OFFSET %d";
+        $p2  = $params; $p2[] = $per; $p2[] = ( ( $page - 1 ) * $per );
+
+        $rows  = $wpdb->get_results( $wpdb->prepare( $sql, $p2 ), ARRAY_A );
+        $sqlc  = "SELECT COUNT(*) FROM {$t} l{$w}";
+        $total = (int) ( $params ? $wpdb->get_var( $wpdb->prepare( $sqlc, $params ) ) : $wpdb->get_var( $sqlc ) );
+
+        return array( 'success' => true, 'total' => $total, 'rows' => $rows ? $rows : array() );
+    }
+
+    add_action( 'rest_api_init', function () {
+        register_rest_route( 'bonospremium/v1', '/status-log', array(
+            'methods'             => 'GET',
+            'callback'            => 'bp_audit_rest_log',
+            'permission_callback' => function ( $request ) {
+                return $request->get_param( 'auth_token' ) === BP_AUTH_TOKEN;
+            },
+        ) );
+    } );
 }
 
 add_action( 'woocommerce_order_status_changed', 'cambioEstadoPedido', 10, 3);
@@ -2021,7 +2241,7 @@ function crearQrCode($ORDERID, $QRCODE, $IDPRODUCTO){
     // $RUTA_IMGS  = WP_PLUGIN_DIR . '/woocommerce-bonospremium/qrProductos';
 	$RUTA_IMGS  = ABSPATH . '/qrProductos';
     
-    include $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
+    include_once $RUTA_QR . '/librerias/phpqrcode/qrlib.php';
 
     $fileName            = 'qr_'.$QRCODE.'.png';
     $pngAbsoluteFilePath = $RUTA_IMGS ."/". $fileName;
@@ -3142,49 +3362,27 @@ function bp_yelmo_cine_stock_script() {
             }
         });
 
-        // 25/08 (Félix) / 16/10: actualiza el precio principal de la ficha
-        // (#bp-single-price) al seleccionar otra variación.
-        // Usa `variation.price_html`, el HTML nativo de WooCommerce, para que el
-        // resultado sea idéntico al que pinta el tema de forma inmediata: antes se
-        // formateaba con toFixed(2) → «38,00€» y el tema lo corregía después a
-        // «38€», y ese doble pintado se veía como un parpadeo.
+        // 25/08 (Félix): actualiza el precio principal de la ficha (#bp-single-price)
+        // al seleccionar otra variación.
         function bp_formatear_precio(n) {
-            // Respaldo (tiendas sin el pintado inmediato del tema). Imita a wc_price:
-            // sin decimales cuando son ceros (38€ en vez de 38,00€).
-            var num = parseFloat(n);
-            var texto = (Math.round(num * 100) % 100 === 0) ? String(num) : num.toFixed(2).replace('.', ',');
-            return texto + '<span class="woocommerce-Price-currencySymbol" translate="no">&euro;</span>';
+            var num = parseFloat(n).toFixed(2).replace('.', ',');
+            return num + '<span class="woocommerce-Price-currencySymbol" translate="no">&euro;</span>';
         }
-        function bp_html_precio_desde_price_html(priceHtml) {
-            if (!priceHtml) return '';
-            var $w = $('<div>').html(priceHtml);
-            var $del = $w.find('del .woocommerce-Price-amount').first();
-            var $ins = $w.find('ins .woocommerce-Price-amount').first();
-            if (!$ins.length) $ins = $w.find('.woocommerce-Price-amount').not($del).first();
-            if (!$ins.length) return '';
-            var html = '';
-            if ($del.length) html += '<span class="bp-price-original">' + $del.prop('outerHTML') + '</span> ';
-            html += '<span class="bp-price-sale">' + $ins.prop('outerHTML') + '</span>';
-            return html;
-        }
-        function bp_aplicar_precio_variacion($el, precio, regular, priceHtml) {
+        function bp_aplicar_precio_variacion($el, precio, regular) {
             if (!$el.length) return;
-            var html = bp_html_precio_desde_price_html(priceHtml);
-            if (!html) {
-                if (precio === undefined || precio === null) return;
-                if (regular && parseFloat(regular) > parseFloat(precio)) {
-                    html += '<span class="bp-price-original"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(regular) + '</bdi></span></span> ';
-                }
-                html += '<span class="bp-price-sale"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(precio) + '</bdi></span></span>';
+            if (precio === undefined || precio === null) return;
+            var html = '';
+            if (regular && parseFloat(regular) > parseFloat(precio)) {
+                html += '<span class="bp-price-original"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(regular) + '</bdi></span></span>';
             }
-            if ($el.html() !== html) $el.html(html); // ya pintado por el tema: no reescribir
+            html += '<span class="bp-price-sale"><span class="woocommerce-Price-amount amount"><bdi>' + bp_formatear_precio(precio) + '</bdi></span></span>';
+            $el.html(html);
         }
         $(document).on('show_variation', function(event, variation) {
             if (!variation || !variation.variation_id) return;
-            // El tema pinta el precio en el mismo tick del change (sin el retardo de
-            // 300 ms de WooCommerce); si está disponible, esta escritura sobra.
-            if (typeof window.bpPintarPrecioVariacion === 'function' && window.bpPintarPrecioVariacion(variation)) return;
-            bp_aplicar_precio_variacion($('#bp-single-price'), variation.display_price, variation.display_regular_price, variation.price_html);
+            var precio = variation.display_price;
+            var regular = variation.display_regular_price;
+            bp_aplicar_precio_variacion($('#bp-single-price'), precio, regular);
         });
     });
     </script>
@@ -3569,7 +3767,102 @@ function bp_wegoo_simple_product_data() {
     
     $stock = bp_check_wegoo_stock($product->get_id(), $product->get_name());
     
-    echo '<script>jQuery(document).ready(function($){ $("form.cart").attr("data-is-wegoo", "1").attr("data-wegoo-stock", "' . esc_js($stock) . '"); });</script>';
+    echo '<script>jQuery(document).ready(function($){ $(\"form.cart\").attr(\"data-is-wegoo\", \"1\").attr(\"data-wegoo-stock\", \"' . esc_js($stock) . '\"); });</script>';
+}
+
+// [ADITIVO 30-nov-2026 Felix] Campo "Tipo de formulario" en el editor de producto.
+// Permite asignar un formulario a CUALQUIER bono desde el panel (meta tipo_formulario_bono).
+add_action('woocommerce_product_options_general_product_data', 'bp_campo_tipo_formulario_render');
+function bp_campo_tipo_formulario_render() {
+    global $post;
+    $tipos = bp_obtener_tipos_formulario();
+    $valor = get_post_meta($post->ID, 'tipo_formulario_bono', true);
+    // [ADITIVO 30-nov-2026 Felix] La meta se guarda en mayusculas (strtoupper) pero las opciones
+    // del CRM pueden venir en otra capitalizacion; comparar sin distinguir mayusculas para que el
+    // desplegable muestre la seleccion guardada correctamente.
+    $valor_cmp = $valor !== '' ? strtolower( trim( $valor ) ) : '';
+    echo '<div class="options_group">';
+    echo '<p class="form-field" style="margin-top:10px;">';
+    echo '<label for="bp_tipo_formulario_bono">Tipo de formulario</label>';
+    echo '<select id="bp_tipo_formulario_bono" name="bp_tipo_formulario_bono">';
+    echo '<option value="">— Ninguno (sin formulario) —</option>';
+    foreach ($tipos as $t) {
+        $sel = ( $valor_cmp !== '' && $valor_cmp === strtolower( trim( $t ) ) ) ? ' selected' : '';
+        echo '<option value="' . esc_attr($t) . '"' . $sel . '>' . esc_html($t) . '</option>';
+    }
+    // Asegurar que si el valor guardado no coincide con nigun tipo (p.ej. custom), se muestre igual
+    if ($valor && $valor_cmp !== '' ) {
+        $match = false;
+        foreach ($tipos as $t) { if (strtolower(trim($t)) === $valor_cmp) { $match = true; break; } }
+        if (!$match) {
+            echo '<option value="' . esc_attr($valor) . '" selected>' . esc_html($valor) . '</option>';
+        }
+    }
+    echo '</select>';
+    echo '<span class="description" style="display:block;clear:both;">Formulario que se muestra al comprar este bono (definido en el CRM, módulo Preguntas de Bono).</span>';
+    echo '</p></div>';
+}
+
+// Guardar la meta al guardar el producto.
+// [ADITIVO 30-nov-2026 Felix] Se registra la meta como post-meta de WordPress (register_post_meta)
+// para que el editor de producto (clasico Y por bloques/REST) guarde sea cual sea el editor.
+function bp_campo_tipo_formulario_guardar($product_id, $extra = null) {
+    if ( is_object( $product_id ) && method_exists( $product_id, 'get_id' ) ) {
+        $product_id = $product_id->get_id();
+    }
+    if ( ! $product_id ) return;
+    $post_id = is_numeric( $product_id ) ? (int) $product_id : 0;
+    if ( ! $post_id ) return;
+    $datos = array();
+    if ( isset($_POST['bp_tipo_formulario_bono']) ) {
+        $datos['bp_tipo_formulario_bono'] = $_POST['bp_tipo_formulario_bono'];
+    } elseif ( is_array( $extra ) && isset($extra['bp_tipo_formulario_bono']) ) {
+        $datos['bp_tipo_formulario_bono'] = $extra['bp_tipo_formulario_bono'];
+    }
+    if ( empty($datos['bp_tipo_formulario_bono']) ) {
+        // Si el select envio vacio explicitamente, quitar la meta. Pero en editor por bloques
+        // el campo ausente NO debe borrar; solo borrar si viene '' en el POST del editor clasico.
+        if ( isset($_POST['bp_tipo_formulario_bono']) && $_POST['bp_tipo_formulario_bono'] === '' ) {
+            delete_post_meta( $post_id, 'tipo_formulario_bono' );
+        }
+        return;
+    }
+    $v = sanitize_text_field( wp_unslash( (string)$datos['bp_tipo_formulario_bono'] ) );
+    $v = strtoupper( trim( $v ) );
+    if ($v === '') {
+        delete_post_meta( $post_id, 'tipo_formulario_bono' );
+    } else {
+        update_post_meta( $post_id, 'tipo_formulario_bono', $v );
+    }
+}
+add_action('woocommerce_process_product_meta', 'bp_campo_tipo_formulario_guardar', 20, 2);
+add_action('woocommerce_admin_process_product_object', 'bp_campo_tipo_formulario_guardar', 20, 2);
+add_action('save_post_product', 'bp_campo_tipo_formulario_guardar', 20, 2);
+
+// Registro como post-meta rest: hace que el editor por bloques guarde el campo sin codigo extra.
+add_action('init', function() {
+    register_post_meta( 'product', 'tipo_formulario_bono', array(
+        'type' => 'string',
+        'single' => true,
+        'show_in_rest' => true,
+        'sanitize_callback' => function($v) { return strtoupper( trim( (string)$v ) ); },
+        'auth_callback' => function() { return current_user_can('edit_products'); },
+    ) );
+});
+
+// Lista de tipos de formulario existentes en el CRM (para el desplegable)
+function bp_obtener_tipos_formulario() {
+    $tipos = array( 'ABOGADO', 'ABOGADO_FLASH', 'ABOGADO_ANTECEDENTES', 'ABOGADO_LABORAL',
+        'ABOGADO_EMPRESA_30D', 'ABOGADO_EMPRESA_360', 'Abogado 30 min', 'Abogado 45 min', 'Abogado 60 min', 'MAGIA' );
+    $pdo = bp_abogados_db();
+    if ( $pdo ) {
+        try {
+            $stmt = $pdo->query("SELECT DISTINCT tipo_bono FROM crm_preguntas_bono WHERE activo=1 ORDER BY tipo_bono");
+            $v = $stmt->fetchAll( PDO::FETCH_COLUMN );
+            if ( $v ) $tipos = array_values( array_unique( array_merge($tipos, $v) ) );
+        } catch (Exception $e) {}
+    }
+    return $tipos;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -3977,7 +4270,7 @@ function bp_v2_reporte($request) {
     $id_item     = (int) $request->get_param('id');
     $codigo      = $request->get_param('codigo');
     $page        = max(1, (int) $request->get_param('page') ?: 1);
-    $per_page    = min(500, max(1, (int) $request->get_param('per_page') ?: 50));
+    $per_page    = min(5000, max(1, (int) $request->get_param('per_page') ?: 50));
     $offset      = ($page - 1) * $per_page;
     $tabla = $wpdb->prefix . 'wc_pedidos_item';
     $where = array();
@@ -4053,6 +4346,25 @@ function bp_v2_reporte($request) {
                 $response['data'] = $wpdb->get_results($wpdb->prepare("SELECT empresaId, COUNT(*) as cantidad, COUNT(DISTINCT orderId) as pedidos, COALESCE(SUM(precioOferta), 0) as total_facturado, COALESCE(SUM(CASE WHEN estado = 'Canjeado' THEN precioOferta ELSE 0 END), 0) as canjeados, COALESCE(SUM(CASE WHEN estado = 'No Canjeado' THEN precioOferta ELSE 0 END), 0) as no_canjeados, MIN(fechaCreacion) as primera_venta, MAX(fechaCreacion) as ultima_venta FROM $tabla $where_sql GROUP BY empresaId ORDER BY total_facturado DESC LIMIT %d OFFSET %d", $all_params), ARRAY_A);
                 $response['total'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT empresaId) FROM $tabla $where_sql", $params));
                 $response['total_paginas'] = ceil($response['total'] / $per_page);
+                break;
+
+            case 'productos_empresa':
+                // Catalogo real de la empresa (publicados y privados), no solo lo ya vendido.
+                // Antes el selector de comisiones leia wc_pedidos_item y salia vacio en
+                // empresas sin ventas o con el bono en privado.
+                $pref_pe  = $wpdb->prefix;
+                $sql_pe   = "SELECT p.ID AS productId, p.post_title AS productName, p.post_status AS estado
+                             FROM {$pref_pe}posts p
+                             INNER JOIN {$pref_pe}postmeta pm ON pm.post_id = p.ID
+                             WHERE p.post_type = 'product'
+                               AND p.post_status IN ('publish','private')
+                               AND pm.meta_key = 'empresa_colaboradora'
+                               AND pm.meta_value = %s
+                             GROUP BY p.ID
+                             ORDER BY p.post_title ASC
+                             LIMIT 500";
+                $response['data']  = $wpdb->get_results($wpdb->prepare($sql_pe, (string) $empresa_id), ARRAY_A);
+                $response['total'] = count($response['data']);
                 break;
 
             case 'productos':
@@ -4676,17 +4988,11 @@ if ( ! function_exists( 'bp_es_bono_abogado' ) ) {
         if ( ! $product_id ) return false;
         $producto = wc_get_product( $product_id );
         if ( ! $producto ) return false;
-        // FIX 11/08 (Félix): detectar el bono de abogados por las ETIQUETAS del producto
-        // (product_tag) en lugar del nombre del establecimiento. Se mantiene el
-        // establecimiento como fallback para no romper tiendas que ya lo usan (LZ).
-        $tags = wp_get_post_terms( $product_id, 'product_tag', array( 'fields' => 'names' ) );
-        if ( ! is_wp_error( $tags ) ) {
-            foreach ( (array) $tags as $tag ) {
-                if ( preg_match( '/\bABOGADOS?(?:_|\b)/i', $tag ) ) return true;
-            }
-        }
-        $nombre = $producto->get_meta( 'nombre_establecimiento' );
-        return $nombre && preg_match( '/\bABOGADOS?(?:_|\b)/i', $nombre );
+        // [30-nov-2026 Felix] SOLO la meta tipo_formulario_bono decide si el bono lleva
+        // formulario. Eliminada la deteccion por tag/nombre 'abogado': todos los bonos de
+        // abogado ya tienen su meta asignada. Un bono sin meta no muestra formulario.
+        $tipo_form = $producto->get_meta( 'tipo_formulario_bono' );
+        return ! empty( $tipo_form );
     }
 }
 
@@ -4698,21 +5004,9 @@ if ( ! function_exists( 'bp_abogados_tipo_de_bono' ) ) {
         if ( ! $product_id ) return 'ABOGADO';
         $producto = wc_get_product( $product_id );
         if ( ! $producto ) return 'ABOGADO';
+        // [30-nov-2026 Felix] Solo la meta tipo_formulario_bono (eliminado fallback por tag).
         $tipo = $producto->get_meta( 'tipo_formulario_bono' );
         $tipo = $tipo ? strtoupper( trim( $tipo ) ) : '';
-        // FIX 03/09: si el producto no define la meta, se usa el TAG (ABOGADO_LABORAL,
-        // ABOGADO_FLASH...) como tipo; si tampoco hay tag específico, usa 'ABOGADO'.
-        if ( ! $tipo ) {
-            $tags = wp_get_post_terms( $product_id, 'product_tag', array( 'fields' => 'names' ) );
-            if ( ! is_wp_error( $tags ) ) {
-                foreach ( (array) $tags as $tag ) {
-                    if ( preg_match( '/^ABOGADOS?(?:_|\b)/i', $tag ) ) {
-                        $tipo = strtoupper( preg_replace( '/^ABOGADOS?/i', 'ABOGADO', trim( $tag ) ) );
-                        break;
-                    }
-                }
-            }
-        }
         return $tipo ? $tipo : 'ABOGADO';
     }
 }

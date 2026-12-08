@@ -59,39 +59,19 @@ function bono_process_credit_on_payment($order_id) {
 }
 
 // Función simple para deducir crédito BonosPremium
+// 💾 MODELO BLOQUES: descuenta FIFO (primero los bloques que caducan antes)
 function bono_deduct_credit_simple($user_id, $amount, $order_id) {
     global $wpdb;
     
-    // Obtener saldo actual
-    $result = $wpdb->get_row($wpdb->prepare(
-        "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-        $user_id
-    ));
+    // Obtener saldo total (SUM de bloques)
+    $current_balance = bp_get_user_credit_balance($user_id);
     
-    if (!$result) {
-        return array('success' => false, 'error' => 'Usuario no encontrado');
-    }
-    
-    $current_balance = floatval($result->saldo);
-    
-    if ($current_balance < $amount) {
+    if ($current_balance <= 0 || $current_balance < $amount) {
         return array('success' => false, 'error' => 'Saldo insuficiente');
     }
     
-    $new_balance = $current_balance - $amount;
-    
-    // Actualizar saldo
-    $updated = $wpdb->update(
-        $wpdb->prefix . 'usuario_creditos',
-        array('saldo' => $new_balance),
-        array('user_id' => $user_id),
-        array('%f'),
-        array('%d')
-    );
-    
-    if ($updated === false) {
-        return array('success' => false, 'error' => 'Error actualizando saldo');
-    }
+    // Descontar FIFO por bloques
+    $new_balance = bp_credit_debit_fifo($user_id, $amount);
     
     // Registrar transacción
     $inserted = $wpdb->insert(
@@ -109,14 +89,6 @@ function bono_deduct_credit_simple($user_id, $amount, $order_id) {
     );
     
     if (!$inserted) {
-        // Revertir si no se pudo registrar transacción
-        $wpdb->update(
-            $wpdb->prefix . 'usuario_creditos',
-            array('saldo' => $current_balance),
-            array('user_id' => $user_id),
-            array('%f'),
-            array('%d')
-        );
         return array('success' => false, 'error' => 'Error registrando transacción');
     }
     
@@ -197,12 +169,8 @@ function bono_debug_info() {
         $user_id = get_current_user_id();
         global $wpdb;
         
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
-        
-        echo 'Saldo: ' . ($result ? $result->saldo : '0') . '<br>';
+        // MODELO BLOQUES: saldo total = SUM
+        echo 'Saldo: ' . number_format(bp_get_user_credit_balance($user_id), 2) . '<br>';
         echo 'Session credit: ' . (WC()->session ? WC()->session->get('bono_credit_to_use') : 'no session') . '<br>';
         echo '</div>';
     }

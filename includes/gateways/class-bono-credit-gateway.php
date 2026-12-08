@@ -59,13 +59,8 @@ class WC_Bono_Credit_Gateway extends WC_Payment_Gateway {
         $user_id = get_current_user_id();
         global $wpdb;
         
-        // Obtener saldo
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
-        
-        $saldo = $result ? floatval($result->saldo) : 0;
+        // Obtener saldo (MODELO BLOQUES: SUM de bloques)
+        $saldo = bp_get_user_credit_balance($user_id);
         $cart_total = WC()->cart->total;
         
         if ($saldo <= 0) {
@@ -195,18 +190,13 @@ class WC_Bono_Credit_Gateway extends WC_Payment_Gateway {
         if ($credit_amount > 0) {
             global $wpdb;
             
-            // Verificar saldo
-            $result = $wpdb->get_row($wpdb->prepare(
-                "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-                $user_id
-            ));
+            // Verificar saldo (MODELO BLOQUES: SUM de bloques)
+            $saldo = bp_get_user_credit_balance($user_id);
             
-            if (!$result) {
+            if ($saldo <= 0) {
                 wc_add_notice(__('No tienes crédito BonosPremium disponible', 'bonospremium'), 'error');
                 return false;
             }
-            
-            $saldo = floatval($result->saldo);
             
             if ($credit_amount > $saldo) {
                 wc_add_notice(
@@ -268,12 +258,10 @@ class WC_Bono_Credit_Gateway extends WC_Payment_Gateway {
         $user_id = get_current_user_id();
         global $wpdb;
         
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
+        // MODELO BLOQUES: saldo total = SUM de bloques
+        $saldo = bp_get_user_credit_balance($user_id);
         
-        if (!$result || floatval($result->saldo) <= 0) {
+        if ($saldo <= 0) {
             return false;
         }
         

@@ -64,41 +64,25 @@ function bono_process_credit_after_payment($order_id) {
 }
 
 // Función para deducir crédito BonosPremium
+// 💾 MODELO BLOQUES: descuenta FIFO (primero los bloques que caducan antes)
 function bono_deduct_user_credit($user_id, $amount, $order_id) {
     global $wpdb;
     
     try {
-        // 1. Obtener saldo
-        $result = $wpdb->get_row($wpdb->prepare(
-            "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-            $user_id
-        ));
+        // 1. Obtener saldo total (SUM de bloques)
+        $current_balance = bp_get_user_credit_balance($user_id);
         
-        if (!$result) {
+        if ($current_balance <= 0) {
             throw new Exception('Usuario sin crédito BonosPremium registrado');
         }
-        
-        $current_balance = floatval($result->saldo);
         
         // 2. Verificar saldo suficiente
         if ($current_balance < $amount) {
             throw new Exception('Saldo insuficiente');
         }
         
-        $new_balance = $current_balance - $amount;
-        
-        // 3. Actualizar saldo
-        $updated = $wpdb->update(
-            $wpdb->prefix . 'usuario_creditos',
-            array('saldo' => $new_balance),
-            array('user_id' => $user_id),
-            array('%f'),
-            array('%d')
-        );
-        
-        if ($updated === false) {
-            throw new Exception('Error actualizando saldo');
-        }
+        // 3. Descontar FIFO por bloques
+        $new_balance = bp_credit_debit_fifo($user_id, $amount);
         
         // 4. Registrar transacción
         $inserted = $wpdb->insert(

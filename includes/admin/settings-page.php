@@ -44,6 +44,7 @@ function bono_credit_settings_page() {
         update_option('bono_credit_checkout_position', sanitize_text_field($_POST['bono_credit_checkout_position']));
         update_option('bono_credit_auto_process', isset($_POST['bono_credit_auto_process']) ? 'yes' : 'no');
         update_option('bono_credit_send_email', isset($_POST['bono_credit_send_email']) ? 'yes' : 'no');
+        update_option('bp_recarga_credito_visible', isset($_POST['bp_recarga_credito_visible']) ? '1' : '0');
         
         echo '<div class="notice notice-success"><p>Configuración guardada correctamente.</p></div>';
     }
@@ -55,6 +56,7 @@ function bono_credit_settings_page() {
     $position = get_option('bono_credit_checkout_position', 'before_payment');
     $auto_process = get_option('bono_credit_auto_process', 'yes');
     $send_email = get_option('bono_credit_send_email', 'yes');
+    $recarga_visible = get_option('bp_recarga_credito_visible', '1');
     
     ?>
     <div class="wrap">
@@ -84,6 +86,25 @@ function bono_credit_settings_page() {
                                 </label>
                                 <p class="description">
                                     Cuando está desactivado, los usuarios no podrán usar crédito en el checkout.
+                                </p>
+                            </td>
+                        </tr>
+                        
+                        <tr>
+                            <th scope="row">
+                                <label for="bp_recarga_credito_visible">Formulario de recarga</label>
+                            </th>
+                            <td>
+                                <label>
+                                    <input type="checkbox" 
+                                           id="bp_recarga_credito_visible" 
+                                           name="bp_recarga_credito_visible" 
+                                           value="1" 
+                                           <?php checked($recarga_visible, '1'); ?>>
+                                    Mostrar el formulario «Añadir crédito» en Mi cuenta
+                                </label>
+                                <p class="description">
+                                    Al desmarcarlo se oculta el formulario de recarga; el saldo, el historial y el canje de tarjetas siguen funcionando.
                                 </p>
                             </td>
                         </tr>

@@ -9,22 +9,14 @@ function bono_wallet_shortcode($atts) {
     $user_id = get_current_user_id();
     global $wpdb;
     
-    // Obtener saldo
-    $saldo = 0;
-    $result = $wpdb->get_row($wpdb->prepare(
-        "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-        $user_id
-    ));
+    // Obtener saldo (MODELO BLOQUES: SUM de todos los bloques del usuario)
+    $saldo = bp_get_user_credit_balance($user_id);
     
-    if ($result) {
-        $saldo = floatval($result->saldo);
-    }
-    
-    // Obtener créditos próximos a caducar
+    // Obtener créditos próximos a caducar (bloques activos con fecha)
     $proximos_caducar = $wpdb->get_results($wpdb->prepare(
-        "SELECT * FROM {$wpdb->prefix}credito_transacciones 
+        "SELECT * FROM {$wpdb->prefix}usuario_creditos 
          WHERE user_id = %d 
-         AND tipo = 'credito' 
+         AND saldo > 0
          AND fecha_caducidad IS NOT NULL 
          AND fecha_caducidad >= CURDATE()
          ORDER BY fecha_caducidad ASC 
@@ -322,12 +314,8 @@ function bono_wallet_balance_shortcode($atts) {
     $user_id = get_current_user_id();
     global $wpdb;
     
-    $result = $wpdb->get_row($wpdb->prepare(
-        "SELECT saldo FROM {$wpdb->prefix}usuario_creditos WHERE user_id = %d", 
-        $user_id
-    ));
-    
-    $saldo = $result ? floatval($result->saldo) : 0;
+    // MODELO BLOQUES: saldo total = SUM de bloques
+    $saldo = bp_get_user_credit_balance($user_id);
     
     $output = '<div class="bono-wallet-balance-shortcode">';
     

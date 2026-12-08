@@ -1,0 +1,22 @@
+/* Contador de ventas «Quedan N» — BonosPremium */
+.bp-quedan {
+    display: block;
+    margin-top: 4px;
+    font-size: .85rem;
+    line-height: 1.2;
+    color: #6b7280;
+    font-weight: 400;
+}
+.bp-quedan--pocas {
+    color: var(--bp-primary, #039cdc);
+    font-weight: 600;
+}
+/* En la ficha, un poco mas grande que en el listado */
+#bp-single-price .bp-quedan {
+    font-size: 1rem;
+    margin-top: 6px;
+}
+@media (max-width: 768px) {
+    .bp-quedan { font-size: 1rem; }
+    #bp-single-price .bp-quedan { font-size: 1.1rem; }
+}
